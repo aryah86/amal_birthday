@@ -1,0 +1,751 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Happy Birthday Amal</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Anton&display=swap');
+*{margin:0;padding:0;box-sizing:border-box;}
+html,body{width:100%;height:100%;background:#060c18;overflow:hidden;cursor:default;user-select:none;-webkit-user-select:none;}
+canvas{display:block;position:absolute;top:0;left:0;}
+#grain{position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:10;opacity:0.10;mix-blend-mode:screen;}
+#ui{position:fixed;bottom:20px;left:0;right:0;text-align:center;z-index:20;pointer-events:none;}
+#hint{font-family:'Space Mono',monospace;font-size:11px;letter-spacing:1.5px;color:rgba(100,180,255,0.7);transition:opacity 0.8s;padding:0 20px;}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="grain"></canvas>
+<div id="ui"><div id="hint">DRAG TO POSITION, THEN TAP THE BALL TO BOWL</div></div>
+
+<script>
+// ── SETUP ──────────────────────────────────────────────────────────
+const cv=document.getElementById('c'), cx=cv.getContext('2d');
+let W, H, MX, MY, S; // S = responsive scale factor
+
+function resize(){
+  W=cv.width=window.innerWidth;
+  H=cv.height=window.innerHeight;
+  MX=W/2; MY=H/2;
+  // Scale factor: 1.0 at 800x700, scales down proportionally
+  S=Math.min(W/800, H/700, 1.2);
+  gcv.width=W; gcv.height=H;
+}
+
+const gcv=document.getElementById('grain'), gx=gcv.getContext('2d');
+resize();
+
+function renderGrain(){
+  const img=gx.createImageData(W,H);
+  for(let i=0;i<img.data.length;i+=4){
+    const v=Math.random()*35;
+    img.data[i]=v*0.5; img.data[i+1]=v*0.6; img.data[i+2]=v;
+    img.data[i+3]=255;
+  }
+  gx.putImageData(img,0,0);
+}
+renderGrain();
+setInterval(renderGrain,120);
+
+window.addEventListener('resize',()=>{
+  resize();
+  if(phase==='play'&&!shooting&&!dragging){
+    ballX=MX; ballY=ballStartY();
+  }
+});
+
+// ── COLORS ─────────────────────────────────────────────────────────
+const INDIA_BLUE='#0033A0';
+const INDIA_NAVY='#001a52';
+const INDIA_BLUE_L='#2666cf';
+const INDIA_WHITE='#e8eaf0';
+const INDIA_SAFFRON='#FF9933';
+const INDIA_GREEN='#138808';
+const CREAM='#e8e0d0';
+
+let T=0;
+
+// ── STATE ──────────────────────────────────────────────────────────
+let phase='play';
+let wicketTimer=0, giftTimer=0, msgTimer=0;
+
+// Ball
+let ballX, ballY, dragging=false, dragOX=0, dragOY=0;
+let ballPlaced=false, shooting=false, ballVX=0, ballVY=0;
+ballX=W/2; ballY=Math.min(H*0.66, H-120);
+
+// Flying stumps
+let stumpsHit=false, stumpPieces=[];
+
+// Gift box
+let giftScale=0, giftOpen=false;
+const giftTexLines=[];
+for(let i=0;i<40;i++){ if(Math.random()>0.4) giftTexLines.push(i*4); }
+
+// Confetti
+let confetti=[];
+
+// ── Responsive getters ─────────────────────────────────────────────
+function stumpTotalW(){ return 80*S; }
+function stumpH(){ return Math.min(110*S, H*0.16); }
+function stumpW(){ return Math.max(6*S, 4); }
+function stumpX(){ return MX-stumpTotalW()/2; }
+function stumpY(){ return H*0.14; }
+function ballR(){ return Math.max(16*S, 16); }
+function ballStartX(){ return MX; }
+function ballStartY(){ return Math.min(H*0.66, H-120); }
+function jerseyScale(){ return Math.min(S, 0.85); }
+function jerseyLeftX(){ return Math.max(W*0.15, 55*S); }
+function jerseyRightX(){ return Math.min(W*0.85, W-55*S); }
+function jerseyY(){ return H*0.46; }
+
+// ── UTILS ──────────────────────────────────────────────────────────
+const rv=(a,b)=>a+Math.random()*(b-a);
+const ri=(a,b)=>Math.floor(rv(a,b+1));
+const cl=(v,a,b)=>Math.max(a,Math.min(b,v));
+const lp=(a,b,t)=>a+(b-a)*t;
+
+function risoText(text,x,y,font,mainCol,offCol,offX=2,offY=-2){
+  cx.font=font;cx.textAlign='center';cx.textBaseline='middle';
+  cx.fillStyle=offCol;
+  cx.globalAlpha=0.45;
+  cx.fillText(text,x+offX,y+offY);
+  cx.globalAlpha=1;
+  cx.fillStyle=mainCol;
+  cx.fillText(text,x,y);
+}
+
+function fontSize(base){ return Math.max(base*S, base*0.55)|0; }
+
+// ── DRAW HELPERS ───────────────────────────────────────────────────
+
+function drawBackground(){
+  const stripeW=W/10;
+  for(let i=0;i<11;i++){
+    cx.fillStyle=i%2===0?'#0a1428':INDIA_NAVY;
+    cx.globalAlpha=0.25;
+    cx.fillRect(i*stripeW,0,stripeW,H);
+  }
+  cx.globalAlpha=1;
+}
+
+function drawCricketPitch(){
+  const sY=stumpY(), sH=stumpH();
+  cx.fillStyle=INDIA_BLUE;cx.globalAlpha=0.04;
+  cx.fillRect(MX-30*S,0,60*S,H);cx.globalAlpha=1;
+
+  cx.strokeStyle=INDIA_WHITE;cx.globalAlpha=0.07;cx.lineWidth=1.5;
+  cx.beginPath();cx.moveTo(MX-50*S,sY+sH+5);cx.lineTo(MX+50*S,sY+sH+5);cx.stroke();
+  cx.beginPath();cx.moveTo(MX-58*S,sY+sH+25*S);cx.lineTo(MX+58*S,sY+sH+25*S);cx.stroke();
+  cx.beginPath();cx.moveTo(MX-40*S,sY+sH);cx.lineTo(MX-40*S,sY+sH+40*S);cx.stroke();
+  cx.beginPath();cx.moveTo(MX+40*S,sY+sH);cx.lineTo(MX+40*S,sY+sH+40*S);cx.stroke();
+
+  cx.beginPath();cx.arc(MX,MY,55*S,0,Math.PI*2);
+  cx.strokeStyle=INDIA_BLUE_L;cx.globalAlpha=0.05;cx.lineWidth=1.5;cx.stroke();
+  cx.globalAlpha=1;
+}
+
+function drawStumps(){
+  if(stumpsHit) return;
+  const tw=stumpTotalW(), sh=stumpH(), sw=stumpW();
+  const sx=stumpX(), sy=stumpY();
+  const gap=(tw-sw*3)/2;
+
+  cx.fillStyle=INDIA_NAVY;cx.globalAlpha=0.3;
+  for(let i=0;i<3;i++){
+    const x=sx+i*(sw+gap)+gap/2;
+    cx.fillRect(x+3*S,sy+3*S,sw,sh);
+  }
+  cx.globalAlpha=1;
+
+  for(let i=0;i<3;i++){
+    const x=sx+i*(sw+gap)+gap/2;
+    cx.fillStyle=CREAM;
+    cx.fillRect(x,sy,sw,sh);
+    cx.fillStyle=INDIA_SAFFRON;cx.globalAlpha=0.12;
+    for(let y2=sy;y2<sy+sh;y2+=6*S){
+      if(Math.random()<0.35) cx.fillRect(x,y2,sw,1.5);
+    }
+    cx.globalAlpha=1;
+  }
+
+  cx.fillStyle=INDIA_SAFFRON;
+  const b1=sx+gap/2;
+  const b2=sx+sw+gap+gap/2;
+  cx.fillRect(b1-2,sy-4*S,sw+gap+4,3*S);
+  cx.fillRect(b2-2,sy-4*S,sw+gap+4,3*S);
+}
+
+function initStumpPieces(){
+  const tw=stumpTotalW(), sh=stumpH(), sw=stumpW();
+  const sx=stumpX(), sy=stumpY();
+  const gap=(tw-sw*3)/2;
+  for(let i=0;i<3;i++){
+    const x=sx+i*(sw+gap)+gap/2+sw/2;
+    stumpPieces.push({
+      type:'stump',x:x,y:sy+sh/2,
+      vx:rv(-3,3)*S,vy:rv(-8,-3)*S,
+      rot:0,vr:rv(-0.15,0.15),sh:sh
+    });
+  }
+  for(let i=0;i<2;i++){
+    stumpPieces.push({
+      type:'bail',x:sx+tw/2+rv(-15,15)*S,y:sy,
+      vx:rv(-4,4)*S,vy:rv(-10,-4)*S,
+      rot:rv(-0.5,0.5),vr:rv(-0.2,0.2),sh:0
+    });
+  }
+}
+
+function updateStumpPieces(){
+  stumpPieces.forEach(p=>{
+    p.x+=p.vx; p.y+=p.vy;
+    p.vy+=0.16; p.vx*=0.99;
+    p.rot+=p.vr;
+  });
+}
+
+function drawFlyingStumps(){
+  const sw=stumpW();
+  stumpPieces.forEach(p=>{
+    cx.save();
+    cx.translate(p.x,p.y);cx.rotate(p.rot);
+    if(p.type==='stump'){
+      const half=p.sh/2;
+      cx.fillStyle=CREAM;
+      cx.fillRect(-sw/2,-half,sw,p.sh);
+      cx.fillStyle=INDIA_SAFFRON;cx.globalAlpha=0.15;
+      for(let y=-half;y<half;y+=6*S){ if(Math.random()<0.4) cx.fillRect(-sw/2,y,sw,1.5); }
+      cx.globalAlpha=1;
+    } else {
+      cx.fillStyle=INDIA_SAFFRON;
+      cx.fillRect(-12*S,-2,24*S,3*S);
+    }
+    cx.restore();
+  });
+}
+
+function drawCricketBall(x,y,radius){
+  // Outer glow so ball is visible on dark bg
+  cx.beginPath();cx.arc(x,y,radius+6,0,Math.PI*2);
+  const glow=cx.createRadialGradient(x,y,radius,x,y,radius+6);
+  glow.addColorStop(0,'rgba(200,60,40,0.3)');
+  glow.addColorStop(1,'rgba(200,60,40,0)');
+  cx.fillStyle=glow;cx.fill();
+
+  // Shadow
+  cx.beginPath();cx.arc(x+2*S,y+3*S,radius,0,Math.PI*2);
+  cx.fillStyle='rgba(0,0,0,0.5)';cx.fill();
+
+  // Ball body — brighter red
+  cx.beginPath();cx.arc(x,y,radius,0,Math.PI*2);
+  const grad=cx.createRadialGradient(x-3,y-3,1,x,y,radius);
+  grad.addColorStop(0,'#e74c3c');
+  grad.addColorStop(0.5,'#c0392b');
+  grad.addColorStop(1,'#8b2018');
+  cx.fillStyle=grad;cx.fill();
+
+  // Seam
+  cx.save();
+  cx.beginPath();cx.arc(x,y,radius,0,Math.PI*2);cx.clip();
+  cx.strokeStyle='#f5d6a0';cx.lineWidth=1.5;cx.globalAlpha=0.8;
+  cx.beginPath();
+  cx.moveTo(x-radius,y);
+  cx.bezierCurveTo(x-radius*0.4,y-radius*0.7,x+radius*0.4,y+radius*0.7,x+radius,y);
+  cx.stroke();
+  cx.lineWidth=0.8;
+  for(let i=-radius+3;i<radius;i+=3.5){
+    const t2=(i+radius)/(radius*2);
+    const seamY=y+Math.sin(t2*Math.PI)*radius*0.15*(t2<0.5?-1:1);
+    cx.beginPath();cx.moveTo(x+i,seamY-2);cx.lineTo(x+i,seamY+2);cx.stroke();
+  }
+  cx.globalAlpha=1;cx.restore();
+
+  // Shine highlight
+  cx.beginPath();cx.arc(x-radius*0.25,y-radius*0.25,radius*0.22,0,Math.PI*2);
+  cx.fillStyle='rgba(255,255,255,0.22)';cx.fill();
+}
+
+// ── JERSEY ─────────────────────────────────────────────────────────
+function drawJerseyShape(color,alpha,sc){
+  cx.fillStyle=color;cx.globalAlpha=alpha;
+  cx.beginPath();
+  cx.moveTo(-25*sc,-40*sc);
+  cx.lineTo(-40*sc,-28*sc);cx.lineTo(-42*sc,-5*sc);cx.lineTo(-28*sc,-5*sc);cx.lineTo(-25*sc,35*sc);
+  cx.lineTo(25*sc,35*sc);cx.lineTo(28*sc,-5*sc);cx.lineTo(42*sc,-5*sc);cx.lineTo(40*sc,-28*sc);
+  cx.lineTo(25*sc,-40*sc);
+  cx.closePath();cx.fill();cx.globalAlpha=1;
+}
+
+function drawIndiaJersey(sx,sy,number,name){
+  const sc=jerseyScale();
+  cx.save();cx.translate(sx+2*sc,sy-2*sc);
+  drawJerseyShape(INDIA_SAFFRON,0.25,sc);
+  cx.restore();
+
+  cx.save();cx.translate(sx,sy);
+  drawJerseyShape(INDIA_BLUE,0.85,sc);
+
+  cx.fillStyle=INDIA_SAFFRON;cx.globalAlpha=0.65;
+  drawStar(0,-48*sc,5*sc,2.5*sc);cx.globalAlpha=1;
+
+  risoText(number,0,2*sc,`bold ${fontSize(36)}px Anton`,INDIA_WHITE,INDIA_SAFFRON,2,-2);
+  cx.restore();
+
+  risoText(name,sx,sy+60*sc,`bold ${fontSize(13)}px "Space Mono"`,INDIA_SAFFRON,INDIA_BLUE_L,2,-1);
+}
+
+function drawStar(x,y,R,r2){
+  cx.beginPath();
+  for(let i=0;i<10;i++){
+    const a=Math.PI/2+i*Math.PI/5;
+    const rad=i%2===0?R:r2;
+    const px=x+Math.cos(a)*rad, py=y-Math.sin(a)*rad;
+    i===0?cx.moveTo(px,py):cx.lineTo(px,py);
+  }
+  cx.closePath();cx.fill();
+}
+
+// ── CRICKET BAT ────────────────────────────────────────────────────
+function drawCricketBat(x,y,scale,angle){
+  cx.save();cx.translate(x,y);cx.rotate(angle);cx.scale(scale,scale);
+
+  cx.fillStyle=INDIA_NAVY;cx.globalAlpha=0.2;
+  cx.beginPath();
+  cx.moveTo(-11+3,-48+3);cx.lineTo(11+3,-48+3);cx.lineTo(13+3,14+3);
+  cx.lineTo(-13+3,14+3);cx.closePath();cx.fill();
+  cx.fillRect(-4+3,14+3,8,32);cx.globalAlpha=1;
+
+  cx.fillStyle=CREAM;
+  cx.beginPath();
+  cx.moveTo(-11,-48);cx.lineTo(11,-48);cx.lineTo(13,14);cx.lineTo(-13,14);
+  cx.closePath();cx.fill();
+
+  cx.fillStyle=INDIA_BLUE;cx.fillRect(-4,14,8,32);
+
+  cx.fillStyle=INDIA_SAFFRON;cx.globalAlpha=0.5;
+  for(let i=17;i<44;i+=5){ cx.fillRect(-4,i,8,2); }
+  cx.globalAlpha=1;
+
+  cx.strokeStyle=INDIA_SAFFRON;cx.globalAlpha=0.08;cx.lineWidth=0.5;
+  for(let i=-44;i<12;i+=4){cx.beginPath();cx.moveTo(-10,i);cx.lineTo(10,i);cx.stroke();}
+  cx.globalAlpha=1;
+  cx.restore();
+}
+
+// ── GIFT BOX ───────────────────────────────────────────────────────
+function drawGiftBox(){
+  if(giftScale<=0) return;
+  const s=cl(giftScale,0,1);
+  const bw=140*S*s, bh=120*S*s;
+  const bx=MX-bw/2, by=MY-bh/2+15*S;
+  cx.save();
+
+  if(!giftOpen){
+    cx.fillStyle=INDIA_NAVY;cx.globalAlpha=0.4;
+    cx.fillRect(bx+4*S,by+4*S,bw,bh);cx.globalAlpha=1;
+
+    cx.fillStyle=INDIA_BLUE;cx.fillRect(bx,by,bw,bh);
+
+    cx.fillStyle=INDIA_BLUE_L;cx.globalAlpha=0.25;
+    giftTexLines.forEach(off=>{ const yy=by+off*S; if(yy<by+bh) cx.fillRect(bx,yy,bw,1.5); });
+    cx.globalAlpha=1;
+
+    cx.fillStyle=INDIA_SAFFRON;
+    cx.fillRect(bx+bw/2-7*S,by,14*S,bh);
+    cx.fillRect(bx,by+bh/2-7*S,bw,14*S);
+
+    cx.beginPath();cx.ellipse(MX-18*S*s,by-8*S*s,20*S*s,12*S*s,-0.3,0,Math.PI*2);cx.fill();
+    cx.beginPath();cx.ellipse(MX+18*S*s,by-8*S*s,20*S*s,12*S*s,0.3,0,Math.PI*2);cx.fill();
+    cx.beginPath();cx.arc(MX,by-4*S*s,7*S*s,0,Math.PI*2);cx.fill();
+
+    if(s>0.9){
+      risoText('TAP TO OPEN',MX,by+bh+28*S,`bold ${fontSize(14)}px "Space Mono"`,INDIA_SAFFRON,INDIA_BLUE,1,-1);
+    }
+  }
+  cx.restore();
+}
+
+// ── MESSAGE CARD ───────────────────────────────────────────────────
+function drawMessage(){
+  if(msgTimer<=0) return;
+  const t=cl(msgTimer,0,1);
+
+  cx.fillStyle='rgba(0,4,16,'+t*0.9+')';
+  cx.fillRect(0,0,W,H);
+
+  // Card dimensions — fit within screen with padding
+  const pad=16;
+  const cw=Math.min(520, W-pad*2);
+  const ch=Math.min(420, H*0.55);
+  const cardX=MX-cw/2, cardY=MY-ch/2;
+
+  // Card shadow
+  cx.fillStyle=INDIA_BLUE;cx.globalAlpha=0.4*t;
+  cx.fillRect(cardX+5,cardY+5,cw,ch);cx.globalAlpha=1;
+
+  // Card bg
+  cx.fillStyle='#080e1a';cx.globalAlpha=t;
+  cx.fillRect(cardX,cardY,cw,ch);
+
+  // Border
+  cx.strokeStyle=INDIA_SAFFRON;cx.lineWidth=2.5;cx.globalAlpha=t*0.8;
+  cx.strokeRect(cardX+8,cardY+8,cw-16,ch-16);
+
+  // Dot border
+  cx.fillStyle=INDIA_BLUE_L;cx.globalAlpha=t*0.25;
+  for(let i=0;i<cw;i+=11){
+    cx.beginPath();cx.arc(cardX+i+5,cardY+4,1.8,0,Math.PI*2);cx.fill();
+    cx.beginPath();cx.arc(cardX+i+5,cardY+ch-4,1.8,0,Math.PI*2);cx.fill();
+  }
+  for(let i=0;i<ch;i+=11){
+    cx.beginPath();cx.arc(cardX+4,cardY+i+5,1.8,0,Math.PI*2);cx.fill();
+    cx.beginPath();cx.arc(cardX+cw-4,cardY+i+5,1.8,0,Math.PI*2);cx.fill();
+  }
+  cx.globalAlpha=t;
+
+  // Layout: use % of card height for spacing
+  const crestR=Math.min(20, ch*0.045);
+  const crestY=cardY+ch*0.08;
+
+  // Tricolor crest
+  cx.save();
+  cx.beginPath();cx.arc(MX,crestY,crestR*t,0,Math.PI*2);cx.clip();
+  cx.fillStyle='#FF9933';cx.fillRect(MX-crestR-2,crestY-crestR-2,crestR*2+4,crestR*0.7+2);
+  cx.fillStyle=INDIA_WHITE;cx.fillRect(MX-crestR-2,crestY-crestR*0.33,crestR*2+4,crestR*0.66);
+  cx.fillStyle='#138808';cx.fillRect(MX-crestR-2,crestY+crestR*0.33,crestR*2+4,crestR*0.7+2);
+  cx.restore();
+  cx.strokeStyle=INDIA_SAFFRON;cx.lineWidth=2;cx.globalAlpha=t;
+  cx.beginPath();cx.arc(MX,crestY,crestR*t,0,Math.PI*2);cx.stroke();
+
+  // Stars
+  cx.fillStyle=INDIA_SAFFRON;cx.globalAlpha=t*0.8;
+  const starOff=crestR+10;
+  drawStar(MX-starOff*0.8,crestY-starOff*1.1,3.5,1.8);
+  drawStar(MX,crestY-starOff*1.35,5,2.3);
+  drawStar(MX+starOff*0.8,crestY-starOff*1.1,3.5,1.8);
+  cx.globalAlpha=t;
+
+  // ── Content — tightly packed for mobile ──
+  const row1=cardY+ch*0.18; // QUARTER CENTURY
+  const row2=cardY+ch*0.30; // 25*
+  const row3=cardY+ch*0.41; // NOT OUT!
+  const row4=cardY+ch*0.47; // divider
+  const row5=cardY+ch*0.55; // HAPPY BIRTHDAY
+  const row6=cardY+ch*0.65; // AMAL
+  const row7=cardY+ch*0.76; // message line 1
+  const row8=cardY+ch*0.81; // message line 2
+  const row9=cardY+ch*0.90; // cricket emoji line
+
+  // Font sizes — capped for mobile
+  const fQC=Math.min(10, cw*0.02)|0;
+  const f25=Math.min(60, cw*0.12, ch*0.12)|0;
+  const fNO=Math.min(24, cw*0.046, ch*0.05)|0;
+  const fHB=Math.min(34, cw*0.066, ch*0.07)|0;
+  const fName=Math.min(48, cw*0.095, ch*0.1)|0;
+  const fMsg=Math.min(10, cw*0.022)|0;
+  const fCric=Math.min(16, cw*0.035)|0;
+
+  cx.globalAlpha=t*0.55;
+  risoText('Q U A R T E R   C E N T U R Y',MX,row1,`bold ${fQC}px "Space Mono"`,INDIA_SAFFRON,INDIA_BLUE_L,1,-1);
+  cx.globalAlpha=t;
+
+  risoText('25*',MX,row2,`bold ${f25}px Anton`,INDIA_WHITE,INDIA_BLUE_L,3,-2);
+
+  risoText('NOT OUT!',MX,row3,`bold ${fNO}px Anton`,INDIA_SAFFRON,INDIA_BLUE_L,2,-2);
+
+  // Divider
+  const divW=Math.min(70, cw*0.15);
+  cx.strokeStyle=INDIA_SAFFRON;cx.globalAlpha=t*0.2;cx.lineWidth=1;
+  cx.beginPath();cx.moveTo(MX-divW,row4);cx.lineTo(MX+divW,row4);cx.stroke();
+  cx.globalAlpha=t;
+
+  risoText('HAPPY BIRTHDAY',MX,row5,`bold ${fHB}px Anton`,INDIA_WHITE,INDIA_BLUE_L,3,-2);
+
+  risoText('AMAL',MX,row6,`bold ${fName}px Anton`,INDIA_SAFFRON,INDIA_BLUE_L,3,-2);
+
+  cx.globalAlpha=t*0.5;
+  risoText('1/4th of the innings played',MX,row7,`${fMsg}px "Space Mono"`,INDIA_WHITE,INDIA_BLUE,1,-1);
+  risoText('the best is yet to come!',MX,row8,`${fMsg}px "Space Mono"`,INDIA_WHITE,INDIA_BLUE,1,-1);
+  cx.globalAlpha=t;
+
+  risoText('\u{1F3CF}  25*  \u{1F3CF}',MX,row9,`bold ${fCric}px Anton`,INDIA_SAFFRON,INDIA_BLUE_L,2,-1);
+
+  // Close button
+  if(t>0.8){
+    const cbs=28;
+    const cbx=cardX+cw-cbs-14, cby=cardY+12;
+    cx.fillStyle=INDIA_BLUE;cx.globalAlpha=t*0.7;
+    cx.fillRect(cbx,cby,cbs,cbs);
+    cx.strokeStyle=INDIA_WHITE;cx.lineWidth=2.5;cx.globalAlpha=t;
+    cx.beginPath();
+    cx.moveTo(cbx+7,cby+7);cx.lineTo(cbx+cbs-7,cby+cbs-7);
+    cx.moveTo(cbx+cbs-7,cby+7);cx.lineTo(cbx+7,cby+cbs-7);
+    cx.stroke();
+
+    cx.globalAlpha=t*0.45;
+    risoText('TAP  \u2715  TO REPLAY',MX,cardY+ch+22,`${Math.min(10,cw*0.022)|0}px "Space Mono"`,INDIA_SAFFRON,INDIA_BLUE,1,-1);
+  }
+  cx.globalAlpha=1;
+}
+
+// ── CONFETTI ───────────────────────────────────────────────────────
+function spawnConfetti(){
+  const cols=[INDIA_BLUE,INDIA_SAFFRON,INDIA_GREEN,INDIA_WHITE,INDIA_BLUE_L,'#fff'];
+  for(let i=0;i<80;i++){
+    confetti.push({
+      x:MX+rv(-100,100)*S,y:stumpY()+rv(-20,60)*S,
+      vx:rv(-4,4)*S,vy:rv(-8,-1)*S,
+      w:rv(3,9)*S,h:rv(2,7)*S,
+      rot:rv(0,6.28),rv:rv(-0.15,0.15),
+      col:cols[ri(0,cols.length-1)],
+      life:rv(1.5,3.5),age:0
+    });
+  }
+}
+
+function updateConfetti(){
+  confetti=confetti.filter(c=>{
+    c.age+=0.016;
+    c.x+=c.vx; c.y+=c.vy;
+    c.vy+=0.12; c.vx*=0.995;
+    c.rot+=c.rv;
+    return c.age<c.life;
+  });
+}
+
+function drawConfetti(){
+  confetti.forEach(c=>{
+    cx.save();
+    cx.translate(c.x,c.y);cx.rotate(c.rot);
+    cx.fillStyle=c.col;
+    cx.globalAlpha=cl(1-(c.age/c.life),0,1)*0.85;
+    cx.fillRect(-c.w/2,-c.h/2,c.w,c.h);
+    cx.restore();
+  });
+  cx.globalAlpha=1;
+}
+
+// ── RESET ──────────────────────────────────────────────────────────
+function resetToPlay(){
+  phase='play';
+  wicketTimer=0; giftTimer=0; msgTimer=0;
+  giftScale=0; giftOpen=false;
+  ballX=ballStartX(); ballY=ballStartY();
+  ballVX=0; ballVY=0;
+  dragging=false; ballPlaced=false; shooting=false;
+  stumpsHit=false; stumpPieces=[];
+  confetti=[];
+  document.getElementById('hint').style.opacity='1';
+}
+
+// ── INPUT ──────────────────────────────────────────────────────────
+function getPos(e){
+  const t2=e.touches?e.touches[0]:e;
+  const r=cv.getBoundingClientRect();
+  return {x:t2.clientX-r.left,y:t2.clientY-r.top};
+}
+
+function hitBall(p){
+  const dx=p.x-ballX, dy=p.y-ballY;
+  return Math.sqrt(dx*dx+dy*dy)<ballR()*2.8;
+}
+
+function hitClose(p){
+  const pad=16;
+  const cw=Math.min(520, W-pad*2);
+  const ch=Math.min(420, H*0.55);
+  const cardX=MX-cw/2, cardY=MY-ch/2;
+  const cbs=28;
+  const bx=cardX+cw-cbs-14, by=cardY+12;
+  return p.x>=bx&&p.x<=bx+cbs&&p.y>=by&&p.y<=by+cbs;
+}
+
+function hitGiftBox(p){
+  const s=cl(giftScale,0,1);
+  const bw=140*S*s, bh=120*S*s;
+  const bx=MX-bw/2, by=MY-bh/2+15*S;
+  return p.x>=bx-10&&p.x<=bx+bw+10&&p.y>=by-20&&p.y<=by+bh+10;
+}
+
+function onDown(e){
+  e.preventDefault();
+  const p=getPos(e);
+
+  if(phase==='message'&&msgTimer>0.8){
+    if(hitClose(p)){ resetToPlay(); return; }
+    return;
+  }
+
+  if(phase==='gift'&&!giftOpen&&giftScale>0.8){
+    if(hitGiftBox(p)){
+      giftOpen=true; phase='message'; return;
+    }
+  }
+
+  if(phase!=='play') return;
+
+  if(ballPlaced&&!dragging&&hitBall(p)){
+    shooting=true; ballPlaced=false;
+    const tx=MX, ty=stumpY()+stumpH()*0.5;
+    const dx=tx-ballX, dy=ty-ballY;
+    const dist=Math.sqrt(dx*dx+dy*dy);
+    const speed=Math.min(16, dist*0.055);
+    ballVX=(dx/dist)*speed;
+    ballVY=(dy/dist)*speed;
+    return;
+  }
+
+  if(hitBall(p)&&!shooting){
+    dragging=true; ballPlaced=false;
+    dragOX=p.x-ballX; dragOY=p.y-ballY;
+    ballVX=0; ballVY=0;
+  }
+}
+
+function onMove(e){
+  e.preventDefault();
+  if(!dragging||phase!=='play') return;
+  const p=getPos(e);
+  ballX=p.x-dragOX; ballY=p.y-dragOY;
+}
+
+function onUp(){
+  if(!dragging) return;
+  dragging=false; ballPlaced=true;
+  ballVX=0; ballVY=0;
+}
+
+cv.addEventListener('mousedown',onDown);
+cv.addEventListener('mousemove',onMove);
+cv.addEventListener('mouseup',onUp);
+cv.addEventListener('touchstart',onDown,{passive:false});
+cv.addEventListener('touchmove',onMove,{passive:false});
+cv.addEventListener('touchend',onUp);
+
+// ── UPDATE ─────────────────────────────────────────────────────────
+function update(){
+  T+=0.016;
+  updateConfetti();
+  if(stumpsHit) updateStumpPieces();
+
+  if(phase==='play'&&shooting){
+    ballX+=ballVX; ballY+=ballVY;
+    ballVY+=0.03;
+
+    const sx=stumpX(), sy=stumpY(), tw=stumpTotalW(), sh=stumpH();
+    if(ballX>sx-15&&ballX<sx+tw+15&&ballY>sy-15&&ballY<sy+sh+20){
+      phase='wicket'; wicketTimer=0;
+      shooting=false; stumpsHit=true;
+      initStumpPieces(); spawnConfetti();
+      document.getElementById('hint').style.opacity='0';
+    }
+
+    if(ballY<-50||ballX<-50||ballX>W+50||ballY>H+50){
+      shooting=false; ballPlaced=false;
+      ballX=ballStartX(); ballY=ballStartY();
+      ballVX=0; ballVY=0;
+    }
+  }
+
+  if(phase==='wicket'){
+    wicketTimer+=0.016;
+    ballVX*=0.9; ballVY*=0.9;
+    ballX=lp(ballX,MX,0.03);
+    ballY=lp(ballY,stumpY()+stumpH()*0.55,0.03);
+    if(wicketTimer>2.5){ phase='gift'; giftTimer=0; }
+  }
+
+  if(phase==='gift'){
+    giftTimer+=0.016;
+    giftScale=cl(giftTimer/0.8,0,1);
+    giftScale=1-Math.pow(1-giftScale,3);
+  }
+
+  if(phase==='message'){
+    msgTimer=cl(msgTimer+0.025,0,1);
+  }
+
+  // Hide hint during non-play phases
+  const hint=document.getElementById('hint');
+  if(phase!=='play') hint.style.opacity='0';
+}
+
+// ── DRAW ───────────────────────────────────────────────────────────
+function draw(){
+  cx.clearRect(0,0,W,H);
+  cx.fillStyle='#060c18';
+  cx.fillRect(0,0,W,H);
+
+  drawBackground();
+  drawCricketPitch();
+
+  // Title
+  if(phase==='play'||phase==='wicket'){
+    risoText('INDIA',MX,H*0.06,`bold ${fontSize(26)}px Anton`,INDIA_SAFFRON,INDIA_BLUE_L,2,-2);
+    const barW=45*S, barX=MX-barW/2, barY2=H*0.06+15*S;
+    cx.fillStyle='#FF9933';cx.fillRect(barX,barY2,barW/3,2.5);
+    cx.fillStyle=INDIA_WHITE;cx.fillRect(barX+barW/3,barY2,barW/3,2.5);
+    cx.fillStyle='#138808';cx.fillRect(barX+barW*2/3,barY2,barW/3,2.5);
+  }
+
+  drawStumps();
+  if(stumpsHit) drawFlyingStumps();
+
+  // Jerseys & bats — only when there's enough room
+  if(phase==='play'||phase==='wicket'){
+    drawIndiaJersey(jerseyLeftX(),jerseyY(),'18','VIRAT');
+    drawIndiaJersey(jerseyRightX(),jerseyY(),'7','DHONI');
+
+    // Bats only on wider screens
+    if(W>500){
+      drawCricketBat(W*0.06,H*0.73,0.55*S,-0.3);
+      drawCricketBat(W*0.94,H*0.73,0.55*S,0.3);
+    }
+  }
+
+  // HOWZAT! flash
+  if(phase==='wicket'){
+    const flash=Math.sin(wicketTimer*8)*0.5+0.5;
+    cx.globalAlpha=flash;
+    risoText('HOWZAT!',MX,MY+20*S,`bold ${fontSize(70)}px Anton`,INDIA_SAFFRON,INDIA_BLUE,3*S,-2*S);
+    cx.globalAlpha=1;
+  }
+
+  drawConfetti();
+
+  // Ball
+  if(phase!=='gift'&&phase!=='message'){
+    // Pulsing ring when idle (not placed, not shooting) to attract attention
+    if(phase==='play'&&!ballPlaced&&!shooting&&!dragging){
+      const pulse=0.4+0.6*Math.abs(Math.sin(T*2.5));
+      cx.beginPath();cx.arc(ballX,ballY,ballR()+8+pulse*4,0,Math.PI*2);
+      cx.strokeStyle=INDIA_SAFFRON;cx.lineWidth=1.5;cx.globalAlpha=pulse*0.5;
+      cx.stroke();cx.globalAlpha=1;
+    }
+    drawCricketBall(ballX,ballY,ballR());
+    if(phase==='play'&&ballPlaced&&!shooting){
+      const pulse=0.5+0.5*Math.sin(T*4);
+      cx.globalAlpha=pulse*0.85;
+      risoText('TAP TO BOWL!',ballX,ballY-ballR()-18*S,`bold ${fontSize(13)}px "Space Mono"`,INDIA_SAFFRON,INDIA_BLUE,1,-1);
+      cx.globalAlpha=1;
+    }
+  }
+
+  drawGiftBox();
+  drawMessage();
+
+  // Bottom dots
+  cx.fillStyle=INDIA_BLUE_L;cx.globalAlpha=0.12;
+  for(let x=0;x<W;x+=14){
+    cx.beginPath();cx.arc(x+7,H-8,1.8,0,Math.PI*2);cx.fill();
+  }
+  cx.globalAlpha=1;
+}
+
+// ── LOOP ───────────────────────────────────────────────────────────
+(function loop(){update();draw();requestAnimationFrame(loop);})();
+</script>
+</body>
+</html>
